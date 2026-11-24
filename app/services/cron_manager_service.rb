@@ -107,6 +107,8 @@ class CronManagerService
         DispatchPolandTrackExportsJob
       when 'send_abandoned_cart_emails'
         SendAbandonedCartEmailsJob
+      when 'reconcile_amo_order_statuses'
+        ReconcileAmoOrderStatusesJob
       else
         raise ArgumentError, "Unknown task type: #{task_type}"
       end

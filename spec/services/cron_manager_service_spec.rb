@@ -55,6 +55,23 @@ RSpec.describe CronManagerService do
       )
     end
 
+    it 'creates AMO order status reconcile cron job' do
+      schedule = create(:cron_schedule, task_type: 'reconcile_amo_order_statuses', schedule: '0 */3 * * *')
+      allow(Sidekiq::Cron::Job).to receive(:find).and_return(nil)
+      allow(Sidekiq::Cron::Job).to receive(:create)
+
+      CronManagerService.setup_cron_schedule(schedule)
+
+      expect(Sidekiq::Cron::Job).to have_received(:create).with(
+        name: 'parser_reconcile_amo_order_statuses',
+        cron: '0 */3 * * *',
+        class: 'ReconcileAmoOrderStatusesJob',
+        args: [],
+        active_job: true,
+        queue: 'default'
+      )
+    end
+
     it 'creates auto-cancel cron job for expired unpaid orders' do
       schedule = create(:cron_schedule, task_type: 'cancel_expired_unpaid_orders', schedule: '*/5 * * * *')
       allow(Sidekiq::Cron::Job).to receive(:find).and_return(nil)

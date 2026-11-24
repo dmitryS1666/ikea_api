@@ -22,6 +22,7 @@ Trestle.resource :cron_schedules, model: CronSchedule do
       when 'cancel_expired_unpaid_orders' then 'Автоотмена неоплаченных заказов'
       when 'poland_track_exports' then 'Отправка Poland-треков'
       when 'send_abandoned_cart_emails' then 'Напоминание о брошенной корзине'
+      when 'reconcile_amo_order_statuses' then 'Сверка статусов заказов с AMO'
       else schedule.task_type
       end
     end
@@ -57,6 +58,7 @@ Trestle.resource :cron_schedules, model: CronSchedule do
                     when 'cancel_expired_unpaid_orders' then 'Автоотмена неоплаченных заказов'
                     when 'poland_track_exports' then 'Отправка Poland-треков'
                     when 'send_abandoned_cart_emails' then 'Напоминание о брошенной корзине'
+                    when 'reconcile_amo_order_statuses' then 'Сверка статусов заказов с AMO'
                     else t
                     end
             [label, t]

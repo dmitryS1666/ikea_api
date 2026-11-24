@@ -36,6 +36,12 @@ RSpec.describe CronSchedule, type: :model do
     expect(schedule).to be_valid
   end
 
+  it 'allows AMO order status reconcile task type' do
+    schedule = build(:cron_schedule, task_type: 'reconcile_amo_order_statuses', schedule: '0 */3 * * *')
+
+    expect(schedule).to be_valid
+  end
+
   describe 'scopes' do
     let!(:enabled_schedule) { create(:cron_schedule, task_type: 'categories', enabled: true) }
     let!(:disabled_schedule) { create(:cron_schedule, task_type: 'products', enabled: false) }
