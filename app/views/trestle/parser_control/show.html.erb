@@ -506,6 +506,9 @@
                     <span class="badge badge-<%= task.status == 'completed' ? 'success' : task.status == 'failed' ? 'danger' : 'primary' %>">
                       <%= task.status %>
                     </span>
+                    <% if task.error_message.present? %>
+                      <div class="small text-danger mt-1" style="max-width: 28rem; white-space: normal;"><%= task.error_message %></div>
+                    <% end %>
                   </td>
                   <td><%= task.processed %></td>
                   <td><%= task.created %></td>

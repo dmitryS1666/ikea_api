@@ -38,51 +38,47 @@ class ProxyRotator
         end
       end
       
-      last_error = nil
-      proxy_index = @current_index
-      
-      # Пробуем каждый прокси
+      failures = []
+      start_index = @mutex.synchronize { @current_index }
+
       list.length.times do |attempt|
+        proxy_index = (start_index + attempt) % list.length
         proxy = list[proxy_index]
-        Rails.logger.info "ProxyRotator: Attempt #{attempt + 1}/#{list.length} with proxy: #{proxy.split('@').last rescue proxy}"
-        
+        endpoint = proxy_endpoint(proxy)
+        Rails.logger.info "ProxyRotator: Attempt #{attempt + 1}/#{list.length} with proxy: #{endpoint}"
+
         begin
           result = yield(parse_proxy(proxy))
-          # Успех - обновляем индекс для следующего запроса
           @mutex.synchronize do
             @current_index = (proxy_index + 1) % list.length
           end
           return result
-        rescue => e
-          last_error = e
+        rescue StandardError => e
           error_msg = e.message.to_s
-          
-          Rails.logger.warn "ProxyRotator: Proxy #{proxy_index + 1} failed: #{error_msg[0..200]}"
-          
-          # Если 403 ошибка или Cloudflare блокировка и есть еще прокси - пробуем следующий
-          is_blocked = error_msg.include?('403') || 
-                       error_msg.include?('Cloudflare') ||
-                       error_msg.include?('Forbidden')
-          
-          if is_blocked && attempt < list.length - 1
-            proxy_index = (proxy_index + 1) % list.length
-            # Небольшая задержка перед следующей попыткой
-            sleep(0.5)
-            next
-          end
-          
-          # Если это последняя попытка или не 403 - пробрасываем ошибку
-          if attempt == list.length - 1
-            Rails.logger.error "ProxyRotator: All proxies failed. Last error: #{error_msg}"
-            raise StandardError.new("All proxies failed. Last error: #{error_msg}")
-          end
+          failures << "#{endpoint}: #{error_msg[0, 180]}"
+          Rails.logger.warn "ProxyRotator: Proxy #{endpoint} failed: #{error_msg[0, 200]}"
+          sleep(0.5) if attempt < list.length - 1
         end
       end
-      
-      raise last_error || StandardError.new('All proxies failed')
+
+      @mutex.synchronize do
+        @current_index = (start_index + 1) % list.length
+      end
+      message = "Ни один прокси не отвечает (#{list.length}): #{failures.join('; ')}"
+      Rails.logger.error "ProxyRotator: #{message}"
+      raise StandardError, message
     end
 
     private
+
+    def proxy_endpoint(proxy_url)
+      uri = URI.parse(proxy_url.to_s)
+      return "прокси" if uri.host.to_s.empty?
+
+      uri.port ? "#{uri.host}:#{uri.port}" : uri.host
+    rescue URI::InvalidURIError
+      "прокси"
+    end
 
     def parse_proxy(proxy_url)
       return nil unless proxy_url

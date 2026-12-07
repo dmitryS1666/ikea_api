@@ -106,6 +106,23 @@ RSpec.describe RefreshCategoryCatalogJob, type: :job do
     )
   end
 
+  it "puts the dead-proxy report into the task message shown in admin" do
+    category = create(:category, ikea_id: "700476")
+    task = create(:parser_task, task_type: "refresh_category_catalog")
+    product_job = instance_double(RefreshCategoryFromLtJob)
+    proxy_error = "Ни один прокси не отвечает (2): 10.0.0.1:64520: Connection refused; 10.0.0.2:63556: Connection refused"
+
+    allow(RefreshCategoryFromLtJob).to receive(:new).and_return(product_job)
+    allow(product_job).to receive(:perform).and_raise(StandardError, proxy_error)
+    allow_any_instance_of(described_class).to receive(:sleep)
+
+    described_class.perform_now(ikea_id: category.ikea_id, task_id: task.id)
+
+    expect(task.reload.status).to eq("failed")
+    expect(task.error_message).to include("Актуализация завершена с ошибками: 1")
+    expect(task.error_message).to include("Категория 700476: #{proxy_error}")
+  end
+
   it "uses every non-deleted category when ikea_id is absent" do
     active = create(:category, ikea_id: "20515")
     create(:category, ikea_id: "20516", is_deleted: true)

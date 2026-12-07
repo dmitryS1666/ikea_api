@@ -4,7 +4,10 @@ RSpec.describe ProxyRotator do
   describe '.get_proxy' do
     context 'when proxies are configured' do
       before do
-        stub_const('ProxyRotator::PROXY_LIST', ['http://user:pass@proxy1:8080', 'http://user:pass@proxy2:8080'])
+        described_class.instance_variable_set(:@current_index, 0)
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:pass@proxy1:8080', 'http://user:pass@proxy2:8080']
+        )
       end
 
       it 'returns proxy from list' do
@@ -25,7 +28,7 @@ RSpec.describe ProxyRotator do
 
     context 'when no proxies configured' do
       before do
-        stub_const('ProxyRotator::PROXY_LIST', [])
+        allow(described_class).to receive(:proxy_list).and_return([])
       end
 
       it 'returns nil' do
@@ -35,9 +38,14 @@ RSpec.describe ProxyRotator do
   end
 
   describe '.with_proxy_retry' do
+    before do
+      described_class.instance_variable_set(:@current_index, 0)
+      allow(described_class).to receive(:sleep)
+    end
+
     context 'when proxies are configured' do
       before do
-        stub_const('ProxyRotator::PROXY_LIST', ['http://user:pass@proxy1:8080'])
+        allow(described_class).to receive(:proxy_list).and_return(['http://user:pass@proxy1:8080'])
       end
 
       it 'yields proxy options' do
@@ -49,22 +57,53 @@ RSpec.describe ProxyRotator do
       end
 
       it 'retries with next proxy on 403 error' do
-        stub_const('ProxyRotator::PROXY_LIST', ['http://user:pass@proxy1:8080', 'http://user:pass@proxy2:8080'])
-        
-        call_count = 0
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:pass@proxy1:8080', 'http://user:pass@proxy2:8080']
+        )
+
+        hosts = []
         ProxyRotator.with_proxy_retry do |proxy_options|
-          call_count += 1
-          raise StandardError.new('403') if call_count == 1
+          hosts << proxy_options[:http_proxyaddr]
+          raise StandardError.new('403') if hosts.size == 1
           'success'
         end
-        
-        expect(call_count).to eq(2)
+
+        expect(hosts).to eq(%w[proxy1 proxy2])
+      end
+
+      it 'tries every proxy when the connection is refused' do
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:secret@10.0.0.1:64520', 'http://user:secret@10.0.0.2:63556']
+        )
+
+        hosts = []
+        ProxyRotator.with_proxy_retry do |proxy_options|
+          hosts << proxy_options[:http_proxyaddr]
+          raise Errno::ECONNREFUSED, 'Connection refused - connect(2)' if hosts.size == 1
+          'success'
+        end
+
+        expect(hosts).to eq(%w[10.0.0.1 10.0.0.2])
+      end
+
+      it 'reports every dead proxy without credentials' do
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:secret@10.0.0.1:64520', 'http://user:secret@10.0.0.2:63556']
+        )
+
+        expect {
+          ProxyRotator.with_proxy_retry do |_proxy_options|
+            raise Errno::ECONNREFUSED, 'Connection refused - connect(2)'
+          end
+        }.to raise_error(StandardError, /Ни один прокси не отвечает \(2\).*10\.0\.0\.1:64520.*10\.0\.0\.2:63556/) { |error|
+          expect(error.message).not_to include('secret')
+        }
       end
     end
 
     context 'when no proxies configured' do
       before do
-        stub_const('ProxyRotator::PROXY_LIST', [])
+        allow(described_class).to receive(:proxy_list).and_return([])
       end
 
       it 'works without proxies' do

@@ -449,10 +449,35 @@ class RefreshCategoryCatalogJob < ApplicationJob
                 else
                   "Актуализация не завершена, осталось категорий: #{remaining.size}"
                 end
+      proxy_notice = proxy_failure_notice(stats)
+      message = "#{message}. #{proxy_notice}" if proxy_notice.present?
       task.mark_as_failed!(message)
     else
       task.mark_as_completed!(stats)
     end
+  end
+
+  def proxy_failure_notice(stats)
+    messages = []
+    stats[:category_errors].each do |category_id, error|
+      text = error.to_h["message"].to_s
+      next unless proxy_failure_message?(text)
+
+      messages << "Категория #{category_id}: #{text}"
+    end
+    stats[:facet_errors].each do |category_id, errors|
+      Array(errors).each do |error|
+        text = error.to_h["message"].to_s
+        next unless proxy_failure_message?(text)
+
+        messages << "Категория #{category_id}: #{text}"
+      end
+    end
+    messages.uniq.join(" ")
+  end
+
+  def proxy_failure_message?(text)
+    text.include?("Ни один прокси не отвечает") || text.include?("All proxies failed")
   end
 
   def categories_scope(ikea_id)
