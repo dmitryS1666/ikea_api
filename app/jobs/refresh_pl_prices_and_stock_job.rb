@@ -73,13 +73,17 @@ class RefreshPlPricesAndStockJob < ApplicationJob
           threads_list << Thread.new(slice, task.id) do |items, t_id|
             ActiveRecord::Base.connection_pool.release_connection
 
+            local_stock = local_stock_for(items)
+
             items.each do |product|
               begin
                 if ParserTask.where(id: t_id, status: "failed").where("error_message LIKE ?", "%Остановлено вручную%").exists?
                   break
                 end
 
-                r = Products::PlPriceStockRefreshService.refresh!(product)
+                item_no = Products::PlLocalAvailability.item_no_for(product)
+                stock = local_stock.nil? ? nil : local_stock[item_no]
+                r = Products::PlPriceStockRefreshService.refresh!(product, local_stock: stock)
 
                 ActiveRecord::Base.connection_pool.with_connection do
                   thread_task = ParserTask.find(t_id)
@@ -123,5 +127,13 @@ class RefreshPlPricesAndStockJob < ApplicationJob
       task.mark_as_failed!(e.message)
       notify_error("pl_prices_stock", e)
     end
+  end
+
+  def local_stock_for(products)
+    item_nos = products.filter_map { |product| Products::PlLocalAvailability.item_no_for(product) }
+    Products::PlLocalAvailability.fetch_many(item_nos)
+  rescue StandardError => e
+    Rails.logger.error "RefreshPlPricesAndStockJob: local availability batch failed: #{e.message}"
+    nil
   end
 end

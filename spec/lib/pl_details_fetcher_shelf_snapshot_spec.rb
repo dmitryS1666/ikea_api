@@ -14,6 +14,16 @@ RSpec.describe PlDetailsFetcher, "#shelf_snapshot_pln_price_from_json_ld" do
     }
   end
 
+  it "читает OUT_OF_STOCK из availabilityResponse и не считает страницу доступной" do
+    html = %("availabilityResponse":{"valid":true,"availability":{"isOnlineSellable":false,"homeDelivery":{"isAvailable":false,"stockStatus":"OUT_OF_STOCK","isOutOfStock":true},"isSoldOutOnline":true}})
+    expect(described_class.availability_from_response_html(html)).to include(quantity: 0, status: "OUT_OF_STOCK")
+  end
+
+  it "читает HIGH_IN_STOCK из availabilityResponse" do
+    html = %("availabilityResponse":{"valid":true,"availability":{"isOnlineSellable":true,"homeDelivery":{"isAvailable":true,"stockStatus":"HIGH_IN_STOCK","isOutOfStock":false}}})
+    expect(described_class.availability_from_response_html(html)).to include(quantity: 999, status: "HIGH_IN_STOCK")
+  end
+
   it "читает единственный isParcel со страницы" do
     html = %("description":"Szafka","isCustomMade":false},"availabilityResponse":{"availability":{"homeDelivery":{"isParcel":true}}})
     expect(described_class.home_delivery_parcel_flag(html)).to be true

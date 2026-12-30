@@ -6,6 +6,10 @@ RSpec.describe Products::PlPriceStockRefreshService do
   describe ".refresh!" do
     let(:category) { create(:category) }
 
+    before do
+      allow(Products::PlLocalAvailability).to receive(:for_product).and_return(quantity: 999)
+    end
+
     context "when PL URL cannot be built" do
       it "sets quantity to 0" do
         product = create(:product, category: category, sku: "abc", url: "", item_no: nil, quantity: 999)
@@ -14,6 +18,35 @@ RSpec.describe Products::PlPriceStockRefreshService do
 
         expect(product.reload.quantity).to eq(0)
         expect(result[:reason]).to eq(:no_pl_url)
+        expect(result[:updated]).to be true
+      end
+    end
+
+    context "when the PL page resolves to the catalog instead of the product" do
+      it "sets quantity to 0 and does not take the catalog price or stock" do
+        product = create(
+          :product,
+          category: category,
+          sku: "40590157",
+          url: "https://www.ikea.com/pl/pl/p/-40590157/",
+          quantity: 999,
+          price: 39
+        )
+        allow(PlDetailsFetcher).to receive(:shelf_snapshot).and_return(
+          price: 199,
+          availability: { status: "available", quantity: 999 },
+          canonical_url: "https://www.ikea.com/pl/pl/cat/produkty-products/",
+          is_parcel: true
+        )
+
+        result = described_class.refresh!(product)
+
+        product.reload
+        expect(product.quantity).to eq(0)
+        expect(product.price.to_d).to eq(39.to_d)
+        expect(product.url).to eq("https://www.ikea.com/pl/pl/p/-40590157/")
+        expect(product.is_parcel).not_to be true
+        expect(result[:reason]).to eq(:not_a_product_page)
         expect(result[:updated]).to be true
       end
     end
@@ -60,6 +93,7 @@ RSpec.describe Products::PlPriceStockRefreshService do
         delivery_reason: "parcel",
         cost_pln: BigDecimal("0")
       )
+      allow(Products::PlLocalAvailability).to receive(:for_product).and_return(quantity: 999)
 
       described_class.refresh!(product)
 
@@ -102,6 +136,7 @@ RSpec.describe Products::PlPriceStockRefreshService do
         delivery_reason: "parcel",
         cost_pln: BigDecimal("20")
       )
+      allow(Products::PlLocalAvailability).to receive(:for_product).and_return(quantity: 999)
 
       result = described_class.refresh!(product)
 
@@ -109,6 +144,67 @@ RSpec.describe Products::PlPriceStockRefreshService do
       expect(result[:updated]).to be false
       expect(product.updated_at).to eq(stamped)
       expect(product.content_updated_at).to eq(stamped)
+    end
+  end
+
+  describe ".refresh! local Warsaw availability" do
+    let(:category) { create(:category) }
+
+    it "sets quantity to 0 when Warsaw delivery and Targówek store are both empty" do
+      product = create(
+        :product,
+        category: category,
+        sku: "10569398",
+        item_no: "10569398",
+        url: "https://www.ikea.com/pl/pl/p/invallning-wozek-do-pudelek-bialy-10569398/",
+        quantity: 999,
+        price: 99.99
+      )
+      allow(PlDetailsFetcher).to receive(:shelf_snapshot).and_return(
+        price: 99.99,
+        availability: { status: "HIGH_IN_STOCK", quantity: 999 },
+        canonical_url: product.url,
+        is_parcel: false
+      )
+      allow(IkeaDeliveryService).to receive(:quote).and_return(
+        delivery_type: "ikea_transport",
+        delivery_name: "IKEA",
+        delivery_reason: "standard",
+        cost_pln: BigDecimal("69")
+      )
+
+      result = described_class.refresh!(product, local_stock: { quantity: 0 })
+
+      expect(product.reload.quantity).to eq(0)
+      expect(result[:updated]).to be true
+    end
+
+    it "keeps the previous quantity when the local availability API is silent" do
+      product = create(
+        :product,
+        category: category,
+        sku: "10569398",
+        item_no: "10569398",
+        url: "https://www.ikea.com/pl/pl/p/invallning-wozek-do-pudelek-bialy-10569398/",
+        quantity: 999,
+        price: 10
+      )
+      allow(PlDetailsFetcher).to receive(:shelf_snapshot).and_return(
+        price: 10,
+        availability: { status: "HIGH_IN_STOCK" },
+        canonical_url: product.url,
+        is_parcel: false
+      )
+      allow(IkeaDeliveryService).to receive(:quote).and_return(
+        delivery_type: "ikea_transport",
+        delivery_name: "IKEA",
+        delivery_reason: "standard",
+        cost_pln: BigDecimal("69")
+      )
+
+      described_class.refresh!(product, local_stock: nil)
+
+      expect(product.reload.quantity).to eq(999)
     end
   end
 

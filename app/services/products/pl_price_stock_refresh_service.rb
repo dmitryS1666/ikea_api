@@ -1,19 +1,24 @@
 # frozen_string_literal: true
 
-# Только польский сайт: цена в злотых (PLN) и наличие через PlDetailsFetcher.shelf_snapshot
+# Только польский сайт: цена в злотых (PLN) со страницы PL и наличие для закупки
+# в Варшаве (доставка на IKEA_ZIP и магазин IKEA_STORE). Общая карточка без индекса
+# не используем как остаток: она часто пишет «в наличии», когда для склада доставки нет.
 # (JSON-LD: при нескольких PLN-offer цена только при однозначном оффере или совпадении sku/mpn/url с артикулом страницы; иначе — цена из hydration).
 # обновление канонической ссылки на товар. В БД пишутся price, quantity, url, is_parcel.
 # Если значения те же, строка не перезаписывается и дата карточки для sitemap не сдвигается.
 # is_parcel берётся со страницы (homeDelivery.isParcel). После записи флага пересчитывается delivery_cost.
 # Поле products.price — всегда в PLN для записей, обновлённых этим сервисом.
 # Если страница PL недоступна (нет URL, 404, пустой HTML/снимок) — quantity принудительно 0.
+# Редирект на каталог (/cat/ или адрес без артикула) — тоже отсутствие товара: со страницы каталога не берём цену и наличие.
+# Если API наличия для индекса/магазина не ответил, прежний остаток не трогаем.
 class Products::PlPriceStockRefreshService
-  def self.refresh!(product)
-    new(product).refresh!
+  def self.refresh!(product, local_stock: :fetch)
+    new(product, local_stock: local_stock).refresh!
   end
 
-  def initialize(product)
+  def initialize(product, local_stock: :fetch)
     @product = product
+    @local_stock = local_stock
   end
 
   def refresh!
@@ -27,9 +32,16 @@ class Products::PlPriceStockRefreshService
       return apply_quantity!(normalized_quantity(nil), reason: :empty_snapshot)
     end
 
-    quantity = normalized_quantity(snap[:availability])
-    price = self.class.normalize_price(snap[:price])
     canonical = self.class.ensure_pl_pl_url(snap[:canonical_url].presence || pl_url)
+    unless self.class.product_page_url?(canonical, product)
+      Rails.logger.info "PlPriceStockRefreshService: resolved page is not the product sku=#{product.sku} url=#{canonical}"
+      return apply_not_found_on_pl!(reason: :not_a_product_page)
+    end
+
+    quantity = quantity_from_local_stock
+    quantity = product.quantity.to_i if quantity.nil?
+
+    price = self.class.normalize_price(snap[:price])
 
     attrs = {
       quantity: quantity,
@@ -82,6 +94,17 @@ class Products::PlPriceStockRefreshService
     qi.positive? ? 999 : qi
   end
 
+  # Карточка товара содержит артикул. Каталог и прочие страницы — нет.
+  def self.product_page_url?(url, product)
+    article = product.item_no.to_s.presence || product.sku.to_s.gsub(/\D/, "")
+    return false if article.blank?
+
+    path = url.to_s
+    return false if path.match?(%r{/cat/}i)
+
+    path.include?(article)
+  end
+
   def self.ensure_pl_pl_url(url)
     u = url.to_s.strip
     u = "https://www.ikea.com#{u}" unless u.start_with?("http")
@@ -98,6 +121,21 @@ class Products::PlPriceStockRefreshService
   private
 
   attr_reader :product
+
+  def quantity_from_local_stock
+    stock = @local_stock
+    if stock == :fetch
+      begin
+        stock = Products::PlLocalAvailability.for_product(product)
+      rescue StandardError => e
+        Rails.logger.warn "PlPriceStockRefreshService: local availability failed sku=#{product.sku}: #{e.message}"
+        return nil
+      end
+    end
+    return nil if stock.nil?
+
+    stock.is_a?(Hash) ? stock[:quantity].to_i : stock.to_i
+  end
 
   def shelf_snapshot_rescue_not_found(pl_url)
     PlDetailsFetcher.shelf_snapshot(pl_url)

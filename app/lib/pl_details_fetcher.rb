@@ -4461,8 +4461,40 @@ end
     end
   end
   
+  # Наличие с карточки PL: сначала availabilityResponse.homeDelivery, без текстовых догадок
+  # «dostępny w» — они оставляли в продаже позиции, которых уже нет.
+  def self.availability_from_response_html(html)
+    source = html.to_s
+    block = source[/"availabilityResponse"\s*:\s*\{.{0,1800}/m]
+    return {} if block.blank?
+
+    status = block[/"stockStatus"\s*:\s*"([^"]+)"/, 1]
+    out_of_stock = block[/"isOutOfStock"\s*:\s*(true|false)/, 1]
+    sold_out_online = block[/"isSoldOutOnline"\s*:\s*(true|false)/, 1]
+    online_sellable = block[/"isOnlineSellable"\s*:\s*(true|false)/, 1]
+    hd_available = block[/"homeDelivery"\s*:\s*\{[^}]*"isAvailable"\s*:\s*(true|false)/, 1]
+
+    if out_of_stock == "true" || sold_out_online == "true" || online_sellable == "false" || hd_available == "false" ||
+       %w[OUT_OF_STOCK NOT_AVAILABLE UNAVAILABLE].include?(status.to_s.upcase)
+      return { quantity: 0, status: status.presence || "OUT_OF_STOCK" }
+    end
+
+    return {} if status.blank? && hd_available.blank? && online_sellable.blank?
+
+    quantity =
+      if %w[LOW_IN_STOCK LIMITED_STOCK].include?(status.to_s.upcase)
+        5
+      else
+        999
+      end
+    { quantity: quantity, status: status.presence || "IN_STOCK" }
+  end
+
   # Извлечение информации о наличии из HTML
   def extract_availability(doc, product_data)
+    from_response = self.class.availability_from_response_html(doc.to_html)
+    return from_response if from_response.present?
+
     availability = {}
     
     # Из productData
@@ -4487,32 +4519,6 @@ end
           availability[:quantity] ||= qn.to_i if qn.present?
         end
       end
-    end
-    
-    # Из HTML - ищем текст о наличии
-    doc.css('[data-availability], [data-stock], .availability, .stock-status').each do |elem|
-      text = elem.text.downcase
-      if text.include?('dostępn') || text.include?('w magazynie') || text.include?('available')
-        # Пробуем извлечь количество
-        quantity_match = text.match(/(\d+)\s*(szt|sztuk|item|items)/i)
-        if quantity_match
-          availability[:quantity] = quantity_match[1].to_i
-        else
-          # Если просто "dostępne", ставим большое число
-          availability[:quantity] = 999 if text.include?('dostępn')
-        end
-        availability[:status] = 'available'
-      elsif text.include?('niedostępn') || text.include?('out of stock')
-        availability[:quantity] = 0
-        availability[:status] = 'unavailable'
-      end
-    end
-    
-    # Ищем в тексте страницы
-    page_text = doc.text.downcase
-    if page_text.include?('dostępne z dostawą') || page_text.include?('dostępny w')
-      availability[:quantity] ||= 999
-      availability[:status] ||= 'available'
     end
     
     availability
