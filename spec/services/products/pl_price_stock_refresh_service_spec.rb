@@ -147,10 +147,10 @@ RSpec.describe Products::PlPriceStockRefreshService do
     end
   end
 
-  describe ".refresh! local Warsaw availability" do
+  describe ".refresh! local Białystok availability" do
     let(:category) { create(:category) }
 
-    it "sets quantity to 0 when Warsaw delivery and Targówek store are both empty" do
+    it "sets quantity to 0 when Białystok delivery and store are both empty" do
       product = create(
         :product,
         category: category,

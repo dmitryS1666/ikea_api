@@ -74,8 +74,8 @@ class BestsellersFetcher
                   input: '*',
                   type: 'PRODUCT'
                 },
-                zip: ENV.fetch('IKEA_ZIP', '01-106'),
-                store: ENV.fetch('IKEA_STORE', '307'),
+                zip: ENV.fetch('IKEA_ZIP', '15-399'),
+                store: ENV.fetch('IKEA_STORE', '1322'),
                 isUserLoggedIn: false,
                 components: [{
                   component: 'PRIMARY_AREA',

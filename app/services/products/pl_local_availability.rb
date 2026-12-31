@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # Наличие для закупки в Польше: доставка на складской индекс IKEA_ZIP
-# и самовывоз/выдача в магазине IKEA_STORE (по умолчанию Warszawa Targówek).
-# Общая карточка PL без индекса часто пишет HIGH_IN_STOCK, хотя для Варшавы
+# и самовывоз/выдача в магазине IKEA_STORE (по умолчанию Białystok, 15-399 / 1322).
+# Общая карточка PL без индекса часто пишет HIGH_IN_STOCK, хотя для склада
 # доставки уже нет — так витрина оставляла позиции, которых нет в закупке.
 class Products::PlLocalAvailability
   CIA_URL = "https://api.ingka.ikea.com/cia/availabilities/ru/pl"
@@ -45,11 +45,11 @@ class Products::PlLocalAvailability
   private
 
   def zip_code
-    ENV.fetch("IKEA_ZIP", "01-106")
+    ENV.fetch("IKEA_ZIP", "15-399")
   end
 
   def store_code
-    ENV.fetch("IKEA_STORE", "307")
+    ENV.fetch("IKEA_STORE", "1322")
   end
 
   def fetch_rows(item_nos, zip: nil, expand: nil)

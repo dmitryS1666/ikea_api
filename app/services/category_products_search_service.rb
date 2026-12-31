@@ -124,8 +124,8 @@ class CategoryProductsSearchService
             input: search_term,
             type: 'TEXT' # Поиск по тексту вместо категории
           },
-          zip: ENV.fetch('IKEA_ZIP', '01-106'),
-          store: ENV.fetch('IKEA_STORE', '307'),
+          zip: ENV.fetch('IKEA_ZIP', '15-399'),
+          store: ENV.fetch('IKEA_STORE', '1322'),
           isUserLoggedIn: false,
           components: [{
             component: 'PRIMARY_AREA',
@@ -243,8 +243,8 @@ class CategoryProductsSearchService
             type: 'CATEGORY',
             filters: [] # Пустые фильтры для максимального покрытия
           },
-          zip: ENV.fetch('IKEA_ZIP', '01-106'),
-          store: ENV.fetch('IKEA_STORE', '307'),
+          zip: ENV.fetch('IKEA_ZIP', '15-399'),
+          store: ENV.fetch('IKEA_STORE', '1322'),
           isUserLoggedIn: false,
           components: [{
             component: 'PRIMARY_AREA',

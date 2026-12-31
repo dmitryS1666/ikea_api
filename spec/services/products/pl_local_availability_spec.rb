@@ -22,7 +22,7 @@ RSpec.describe Products::PlLocalAvailability do
     {
       "availableForCashCarry" => cash,
       "availableForClickCollect" => click,
-      "classUnitKey" => { "classUnitType" => "STO", "classUnitCode" => "307" },
+      "classUnitKey" => { "classUnitType" => "STO", "classUnitCode" => "1322" },
       "itemKey" => { "itemNo" => item_no },
       "buyingOption" => {
         "cashCarry" => {
@@ -37,14 +37,14 @@ RSpec.describe Products::PlLocalAvailability do
 
   before do
     allow(ENV).to receive(:fetch).and_call_original
-    allow(ENV).to receive(:fetch).with("IKEA_ZIP", "01-106").and_return("01-106")
-    allow(ENV).to receive(:fetch).with("IKEA_STORE", "307").and_return("307")
+    allow(ENV).to receive(:fetch).with("IKEA_ZIP", "15-399").and_return("15-399")
+    allow(ENV).to receive(:fetch).with("IKEA_STORE", "1322").and_return("1322")
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("IKEA_CLIENT_ID").and_return("test-client")
     allow(ProxyRotator).to receive(:with_proxy_retry).and_yield({})
   end
 
-  it "marks the item out of stock when Warsaw delivery and store 307 are empty" do
+  it "marks the item out of stock when Białystok delivery and store 1322 are empty" do
     zip_response = instance_double(
       HTTParty::Response,
       code: 200,
@@ -62,7 +62,7 @@ RSpec.describe Products::PlLocalAvailability do
     expect(result["10569398"][:quantity]).to eq(0)
   end
 
-  it "keeps a store-only item in stock when Targówek still has pieces" do
+  it "keeps a store-only item in stock when Białystok still has pieces" do
     zip_response = instance_double(
       HTTParty::Response,
       code: 200,
