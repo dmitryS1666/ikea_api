@@ -93,6 +93,16 @@ RSpec.describe TelegramService do
 
       expect(TelegramService).to have_received(:send_message).once
     end
+
+    it 'escapes HTML in the parser error text' do
+      allow(TelegramService).to receive(:send_message)
+
+      TelegramService.send_parser_error('categories', StandardError.new('HTTP 404 <not found>'))
+
+      expect(TelegramService).to have_received(:send_message).with(
+        a_string_including('HTTP 404 &lt;not found&gt;')
+      )
+    end
   end
 
   describe '.send_product_video_stats' do

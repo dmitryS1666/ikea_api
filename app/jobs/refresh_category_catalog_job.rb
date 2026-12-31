@@ -477,7 +477,14 @@ class RefreshCategoryCatalogJob < ApplicationJob
   end
 
   def proxy_failure_message?(text)
-    text.include?("Ни один прокси не отвечает") || text.include?("All proxies failed")
+    text.include?("Ни один прокси не отвечает") ||
+      text.include?("All proxies failed") ||
+      text.include?("Сайт ответил HTTP") ||
+      text.include?("Сайт отклонил запрос") ||
+      text.include?("Сайт ограничил частоту") ||
+      text.include?("Сайт ответил ошибкой") ||
+      text.include?("Запрос не удался через") ||
+      text.include?("Запрос без прокси не удался")
   end
 
   def categories_scope(ikea_id)

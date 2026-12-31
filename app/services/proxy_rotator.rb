@@ -1,7 +1,14 @@
 # Сервис для ротации прокси-серверов
 class ProxyRotator
   MAX_RETRIES = 5
-  
+
+  PROXY_FAILURE_PATTERN = /
+    timeout|timed\s*out|execution\s+expired|connection\s+refused|connection\s+reset|
+    failed\s+to\s+open\s+tcp|econn|ehost|enet|getaddrinfo|socket|ssl|proxy|
+    name\s+or\s+service\s+not\s+known|network\s+is\s+unreachable
+  /ix
+  HTTP_FAILURE_PATTERN = /\bHTTP\s+(\d{3})\b/i
+
   @current_index = 0
   @mutex = Mutex.new
 
@@ -15,7 +22,7 @@ class ProxyRotator
     def get_proxy
       list = proxy_list
       return nil if list.empty?
-      
+
       @mutex.synchronize do
         proxy = list[@current_index]
         @current_index = (@current_index + 1) % list.length
@@ -26,7 +33,7 @@ class ProxyRotator
     # Выполнить запрос с ретраями через разные прокси
     def with_proxy_retry(&block)
       list = proxy_list
-      
+
       # Если прокси нет, пробуем без прокси
       if list.empty?
         Rails.logger.warn "ProxyRotator: PROXY_LIST is empty, trying without proxy"
@@ -34,10 +41,10 @@ class ProxyRotator
           return yield(nil)
         rescue => e
           Rails.logger.error "ProxyRotator: Request without proxy failed: #{e.message}"
-          raise StandardError.new("Request failed and no proxies configured: #{e.message}")
+          raise StandardError.new("Запрос без прокси не удался: #{e.message}")
         end
       end
-      
+
       failures = []
       start_index = @mutex.synchronize { @current_index }
 
@@ -64,12 +71,46 @@ class ProxyRotator
       @mutex.synchronize do
         @current_index = (start_index + 1) % list.length
       end
-      message = "Ни один прокси не отвечает (#{list.length}): #{failures.join('; ')}"
+      message = summarize_failures(list.length, failures)
       Rails.logger.error "ProxyRotator: #{message}"
       raise StandardError, message
     end
 
     private
+
+    def summarize_failures(proxy_count, failures)
+      details = failures.join('; ')
+      kinds = failures.map { |failure| failure_kind(failure) }
+
+      if kinds.all?(:proxy)
+        "Ни один прокси не отвечает (#{proxy_count}): #{details}"
+      elsif kinds.all?(:http)
+        summarize_http_failures(proxy_count, failures, details)
+      else
+        "Запрос не удался через #{proxy_count} прокси: #{details}"
+      end
+    end
+
+    def summarize_http_failures(proxy_count, failures, details)
+      codes = failures.filter_map { |failure| failure[HTTP_FAILURE_PATTERN, 1] }.uniq
+
+      if codes == ['404']
+        "Сайт ответил HTTP 404 через все #{proxy_count} прокси. Прокси доступны, страница или адрес запроса не найдены. #{details}"
+      elsif codes == ['403']
+        "Сайт отклонил запрос HTTP 403 через все #{proxy_count} прокси. Возможна блокировка или запрет доступа. #{details}"
+      elsif codes == ['429']
+        "Сайт ограничил частоту запросов HTTP 429 через все #{proxy_count} прокси. #{details}"
+      else
+        "Сайт ответил ошибкой через все #{proxy_count} прокси. #{details}"
+      end
+    end
+
+    def failure_kind(text)
+      return :http if text.match?(HTTP_FAILURE_PATTERN)
+      return :proxy if text.match?(PROXY_FAILURE_PATTERN)
+
+      :other
+    end
 
     def proxy_endpoint(proxy_url)
       uri = URI.parse(proxy_url.to_s)
@@ -82,7 +123,7 @@ class ProxyRotator
 
     def parse_proxy(proxy_url)
       return nil unless proxy_url
-      
+
       uri = URI.parse(proxy_url)
       {
         http_proxyaddr: uri.host,
@@ -93,5 +134,3 @@ class ProxyRotator
     end
   end
 end
-
-

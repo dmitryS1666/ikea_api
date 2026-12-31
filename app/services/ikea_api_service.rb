@@ -7,7 +7,8 @@ class IkeaApiService
   include HTTParty
   
   SEARCH_URL = 'https://sik.search.blue.cdtapps.com/pl/pl/search?c=listaf&v=20241114'
-  CATEGORIES_URL = 'https://www.ikea.com/pl/pl/meta-data/navigation/catalog-products-slim.json'
+  CATEGORIES_URL = 'https://www.ikea.com/pl/pl/navigation/catalog-products-slim.json'
+  LEGACY_CATEGORIES_URL = 'https://www.ikea.com/pl/pl/meta-data/navigation/catalog-products-slim.json'
   AVAILABILITY_URL = 'https://api.salesitem.ingka.com/availabilities/ru/pl'
   PAGE_SIZE = 50
 
@@ -56,82 +57,31 @@ class IkeaApiService
     end
   end
 
+  def self.categories_urls
+    [
+      ENV['IKEA_CATEGORIES_URL'].to_s.strip.presence,
+      CATEGORIES_URL,
+      LEGACY_CATEGORIES_URL
+    ].compact.uniq
+  end
+
   # Получение категорий
   def self.fetch_categories
     ProxyRotator.with_proxy_retry do |proxy_options|
-      response = get(
-        CATEGORIES_URL,
-        headers: {
-          'User-Agent' => ENV.fetch('USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
-          'Accept' => 'application/json, text/plain, */*',
-          'Accept-Language' => 'pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7',
-          'Accept-Encoding' => 'gzip, deflate', # Убираем br (brotli), оставляем только gzip
-          'Connection' => 'keep-alive',
-          'Referer' => 'https://www.ikea.com/pl/pl/',
-          'Origin' => 'https://www.ikea.com',
-          'Sec-Fetch-Dest' => 'empty',
-          'Sec-Fetch-Mode' => 'cors',
-          'Sec-Fetch-Site' => 'same-origin',
-          'Cache-Control' => 'no-cache',
-          'Pragma' => 'no-cache'
-        },
-        timeout: 30,
-        **(proxy_options || {})
-      )
+      not_found_errors = []
 
-      # Проверяем на 403 и Cloudflare блокировку
-      if response.code == 403
-        error_msg = "HTTP #{response.code} - Cloudflare blocked"
-        Rails.logger.error "IkeaApiService.fetch_categories failed: #{error_msg}"
-        raise StandardError.new(error_msg)
-      end
-
-      unless response.success?
-        error_msg = "HTTP #{response.code} - #{response.message}"
-        Rails.logger.error "IkeaApiService.fetch_categories failed: #{error_msg}"
-        raise StandardError.new(error_msg)
-      end
-
-      body = response.body
-      
-      # Проверяем, не является ли тело бинарными данными (gzip не распакован)
-      if body.present?
-        # Если это строка, но начинается с бинарных данных (gzip magic number: 1f 8b)
-        if body.is_a?(String) && body.bytesize > 2 && body.bytes.first(2) == [0x1f, 0x8b]
-          Rails.logger.info "IkeaApiService: Detected gzip content, decompressing..."
-          begin
-            # Принудительно устанавливаем бинарную кодировку для gzip данных
-            body_binary = body.force_encoding('ASCII-8BIT')
-            body = Zlib::GzipReader.new(StringIO.new(body_binary)).read
-            Rails.logger.info "IkeaApiService: Successfully decompressed gzip content (#{body.bytesize} bytes)"
-          rescue => e
-            Rails.logger.error "IkeaApiService: Failed to decompress gzip: #{e.message}"
-            raise StandardError.new("Failed to decompress gzip response: #{e.message}")
-          end
-        end
-        
+      categories_urls.each do |url|
         begin
-          JSON.parse(body)
-        rescue JSON::ParserError => e
-          Rails.logger.error "IkeaApiService.fetch_categories JSON parse error: #{e.message}"
-          # Пытаемся определить, что это за данные
-          if body.bytes.first(2) == [0x1f, 0x8b]
-            Rails.logger.error "Response appears to be gzip compressed but wasn't decompressed"
-          else
-            Rails.logger.error "Response body preview (first 200 chars): #{body.to_s[0..200]}"
-          end
-          nil
+          return fetch_categories_from_url(url, proxy_options)
+        rescue StandardError => e
+          raise unless e.message.include?('HTTP 404')
+
+          not_found_errors << e.message
+          Rails.logger.warn "IkeaApiService.fetch_categories: #{url} returned 404, trying next URL"
         end
-      else
-        nil
       end
-    rescue StandardError => e
-      # Пробрасываем ошибку для ProxyRotator
-      raise e
-    rescue => e
-      Rails.logger.error "IkeaApiService.fetch_categories error: #{e.class} - #{e.message}"
-      Rails.logger.error e.backtrace.first(5).join("\n")
-      raise StandardError.new("IkeaApiService.fetch_categories failed: #{e.message}")
+
+      raise StandardError, "Дерево категорий IKEA не найдено (HTTP 404). Проверены адреса: #{categories_urls.join(', ')}. #{not_found_errors.join('; ')}"
     end
   end
 
@@ -175,6 +125,86 @@ class IkeaApiService
   end
 
   private
+
+  def self.fetch_categories_from_url(url, proxy_options)
+    response = get(
+      url,
+      headers: {
+        'User-Agent' => ENV.fetch('USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+        'Accept' => 'application/json, text/plain, */*',
+        'Accept-Language' => 'pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding' => 'gzip, deflate', # Убираем br (brotli), оставляем только gzip
+        'Connection' => 'keep-alive',
+        'Referer' => 'https://www.ikea.com/pl/pl/',
+        'Origin' => 'https://www.ikea.com',
+        'Sec-Fetch-Dest' => 'empty',
+        'Sec-Fetch-Mode' => 'cors',
+        'Sec-Fetch-Site' => 'same-origin',
+        'Cache-Control' => 'no-cache',
+        'Pragma' => 'no-cache'
+      },
+      timeout: 30,
+      **(proxy_options || {})
+    )
+
+    if response.code == 403
+      error_msg = "HTTP 403 - Cloudflare blocked: #{url}"
+      Rails.logger.error "IkeaApiService.fetch_categories failed: #{error_msg}"
+      raise StandardError.new(error_msg)
+    end
+
+    unless response.success?
+      error_msg = "HTTP #{response.code} - #{response.message}: #{url}"
+      Rails.logger.error "IkeaApiService.fetch_categories failed: #{error_msg}"
+      raise StandardError.new(error_msg)
+    end
+
+    body = decode_categories_body(response.body, url)
+    parse_categories_body(body, url)
+  rescue StandardError => e
+    raise e
+  rescue => e
+    Rails.logger.error "IkeaApiService.fetch_categories error: #{e.class} - #{e.message}"
+    Rails.logger.error e.backtrace.first(5).join("\n")
+    raise StandardError.new("Не удалось загрузить дерево категорий IKEA с #{url}: #{e.message}")
+  end
+
+  def self.decode_categories_body(body, url)
+    if body.blank?
+      raise StandardError, "IKEA вернула пустой ответ для дерева категорий: #{url}"
+    end
+
+    if body.is_a?(String) && body.bytesize > 2 && body.bytes.first(2) == [0x1f, 0x8b]
+      Rails.logger.info "IkeaApiService: Detected gzip content, decompressing..."
+      begin
+        body_binary = body.force_encoding('ASCII-8BIT')
+        body = Zlib::GzipReader.new(StringIO.new(body_binary)).read
+        Rails.logger.info "IkeaApiService: Successfully decompressed gzip content (#{body.bytesize} bytes)"
+      rescue => e
+        Rails.logger.error "IkeaApiService: Failed to decompress gzip: #{e.message}"
+        raise StandardError.new("Не удалось распаковать gzip-ответ дерева категорий #{url}: #{e.message}")
+      end
+    end
+
+    body
+  end
+
+  def self.parse_categories_body(body, url)
+    parsed = JSON.parse(body)
+    unless parsed.is_a?(Array)
+      raise StandardError, "IKEA вернула неожиданный JSON дерева категорий (ожидался массив): #{url}"
+    end
+    if parsed.empty?
+      raise StandardError, "IKEA вернула пустое дерево категорий: #{url}"
+    end
+
+    parsed
+  rescue JSON::ParserError => e
+    preview = body.to_s[0, 200]
+    Rails.logger.error "IkeaApiService.fetch_categories JSON parse error: #{e.message}"
+    Rails.logger.error "Response body preview (first 200 chars): #{preview}"
+    raise StandardError, "IKEA вернула не JSON для дерева категорий #{url}: #{e.message}"
+  end
 
   def self.parse_search_response(response)
     unless response.success?

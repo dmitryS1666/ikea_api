@@ -108,7 +108,7 @@ class TelegramService
     def send_parser_error(task_type, error)
       message = "❌ <b>Ошибка парсинга</b>\n\n"
       message += "Тип: #{task_type_name(task_type)}\n"
-      message += "Ошибка: #{error.message}\n"
+      message += "Ошибка: #{ERB::Util.html_escape(error.message)}\n"
       message += "Время: #{Time.current.strftime('%d.%m.%Y %H:%M:%S')}"
 
       send_message(message)

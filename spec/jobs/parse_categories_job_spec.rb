@@ -25,6 +25,7 @@ RSpec.describe ParseCategoriesJob, type: :job do
     allow(TelegramService).to receive(:send_parser_started)
     allow(TelegramService).to receive(:send_parser_completed)
     allow(TelegramService).to receive(:send_parser_error)
+    allow(TranslationService).to receive(:translate_with_my_memory) { |text, **_| text }
   end
 
   describe '#perform' do
@@ -78,6 +79,24 @@ RSpec.describe ParseCategoriesJob, type: :job do
       task = ParserTask.last
       expect(task.status).to eq('failed')
       expect(TelegramService).to have_received(:send_parser_error)
+    end
+
+    it 'stores and sends a clear HTTP 404 explanation' do
+      allow(IkeaApiService).to receive(:fetch_categories).and_raise(
+        StandardError.new('Сайт ответил HTTP 404 через все 5 прокси. Прокси доступны, страница или адрес запроса не найдены.')
+      )
+
+      ParseCategoriesJob.perform_now(limit: 10)
+
+      task = ParserTask.last
+      expect(task.status).to eq('failed')
+      expect(task.error_message).to include('HTTP 404')
+      expect(task.error_message).to include(IkeaApiService::CATEGORIES_URL)
+      expect(task.error_message).not_to include('Ни один прокси не отвечает')
+      expect(TelegramService).to have_received(:send_parser_error).with(
+        'categories',
+        an_object_having_attributes(message: a_string_including('HTTP 404', IkeaApiService::CATEGORIES_URL))
+      )
     end
 
     it 'respects limit parameter' do

@@ -99,6 +99,39 @@ RSpec.describe ProxyRotator do
           expect(error.message).not_to include('secret')
         }
       end
+
+      it 'does not call HTTP 404 a dead proxy' do
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:secret@10.0.0.1:64520', 'http://user:secret@10.0.0.2:63556']
+        )
+
+        expect {
+          ProxyRotator.with_proxy_retry do |_proxy_options|
+            raise StandardError, 'HTTP 404 - Not Found: https://www.ikea.com/pl/pl/navigation/catalog-products-slim.json'
+          end
+        }.to raise_error(StandardError, /Сайт ответил HTTP 404 через все 2 прокси.*Прокси доступны/) { |error|
+          expect(error.message).not_to include('Ни один прокси не отвечает')
+          expect(error.message).to include('10.0.0.1:64520')
+          expect(error.message).to include('10.0.0.2:63556')
+          expect(error.message).not_to include('secret')
+        }
+      end
+
+      it 'reports mixed proxy and site errors separately' do
+        allow(described_class).to receive(:proxy_list).and_return(
+          ['http://user:secret@10.0.0.1:64520', 'http://user:secret@10.0.0.2:63556']
+        )
+
+        attempts = 0
+        expect {
+          ProxyRotator.with_proxy_retry do |_proxy_options|
+            attempts += 1
+            raise Errno::ECONNREFUSED, 'Connection refused - connect(2)' if attempts == 1
+
+            raise StandardError, 'HTTP 404 - Not Found'
+          end
+        }.to raise_error(StandardError, /Запрос не удался через 2 прокси.*Connection refused.*HTTP 404/)
+      end
     end
 
     context 'when no proxies configured' do

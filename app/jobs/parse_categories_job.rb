@@ -23,11 +23,11 @@ class ParseCategoriesJob < ApplicationJob
     
     begin
       categories_data = IkeaApiService.fetch_categories
-      
-      if categories_data
+
+      if categories_data.present?
         process_categories(categories_data, task, stats, limit)
       else
-        error_msg = 'Failed to fetch categories from IKEA API (response was nil)'
+        error_msg = 'IKEA вернула пустое дерево категорий'
         Rails.logger.error "ParseCategoriesJob: #{error_msg}"
         raise StandardError, error_msg
       end
@@ -48,28 +48,17 @@ class ParseCategoriesJob < ApplicationJob
         return
       end
       
-      error_message = e.message
-      
-      # Проверяем, связана ли ошибка с прокси/Cloudflare
-      if error_message.include?('403') || error_message.include?('Cloudflare') || error_message.include?('Forbidden')
-        error_message += "\n\n⚠️ Cloudflare блокирует запросы. Проверьте:\n"
-        error_message += "1. Настроен ли PROXY_LIST в переменных окружения\n"
-        error_message += "2. Работают ли прокси-серверы\n"
-        error_message += "3. Доступен ли API IKEA через прокси\n"
-        error_message += "\nПример настройки: export PROXY_LIST='http://proxy1:port,http://proxy2:port'"
-      elsif error_message.include?('no proxies configured')
-        error_message += "\n\n⚠️ Прокси не настроены. Установите PROXY_LIST в переменных окружения."
-      end
-      
+      error_message = humanize_categories_error(e)
+
       Rails.logger.error "ParseCategoriesJob error: #{error_message}\n#{e.backtrace.first(10).join("\n")}"
       task.mark_as_failed!(error_message)
-      notify_error('categories', e)
+      notify_error('categories', StandardError.new(error_message))
       # Не пробрасываем ошибку дальше, чтобы задача была помечена как failed
     rescue => e
-      error_message = "Unexpected error: #{e.class} - #{e.message}"
+      error_message = "Неожиданная ошибка парсинга категорий: #{e.class} — #{e.message}"
       Rails.logger.error "ParseCategoriesJob unexpected error: #{error_message}\n#{e.backtrace.first(10).join("\n")}"
       task.mark_as_failed!(error_message)
-      notify_error('categories', e)
+      notify_error('categories', StandardError.new(error_message))
     end
   end
 
@@ -161,6 +150,23 @@ class ParseCategoriesJob < ApplicationJob
     end
   end
   
+  def humanize_categories_error(error)
+    text = error.message.to_s
+    hints = []
+
+    if text.match?(/HTTP\s+404/i)
+      hints << "IKEA не отдала дерево категорий. Актуальный адрес: #{IkeaApiService::CATEGORIES_URL}"
+    elsif text.match?(/HTTP\s+403|Cloudflare|Forbidden/i)
+      hints << "Сайт отклонил запрос. Проверьте PROXY_LIST и доступность IKEA через прокси."
+    elsif text.include?("Ни один прокси не отвечает") || text.include?("Запрос без прокси не удался") || text.include?("no proxies configured")
+      hints << "Проверьте PROXY_LIST и доступность прокси-серверов."
+    elsif text.include?("Запрос не удался через")
+      hints << "Часть прокси не ответила, часть вернула ошибку сайта. Смотрите детали по каждому адресу выше."
+    end
+
+    ([text] + hints).join("\n\n")
+  end
+
   # Проверка, является ли категория служебной (нужно пропустить)
   def should_skip_category?(ikea_id, url)
     return false if url.blank?
